@@ -4,9 +4,9 @@
 # Environment: Alpine (POSIX sh)
 # Description: Declarative, idempotent provisioner for Home Assistant internal
 #              storage (.storage) configurations. Ensures required settings
-#              (HTTP server config, etc.) are present and correct on every boot
-#              Uses atomic file transactions to prevent state corruption.
-#              Modular design allows easy extension.
+#              (HTTP server config, disabled Marketplace, etc.) are present
+#              and correct on every boot. Uses atomic file transactions to
+#              prevent state corruption. Modular design allows easy extension.
 # ==============================================================================
 
 # Exit on error (-e), treat unset variables as an error (-u), and fail pipes (-o pipefail)
@@ -19,12 +19,15 @@ set -euo pipefail
 DIR_STORAGE="/config/.storage"
 
 # Storage Files
-FILE_CONFIG_ENTRIES="${DIR_STORAGE}/core.config_entries"
 FILE_HTTP_CONFIG="${DIR_STORAGE}/http"
+FILE_CONFIG_ENTRIES="${DIR_STORAGE}/core.config_entries"
 
 # Environment Variables
 HTTP_SERVER_PORT="${HOMEASSISTANT_HTTP_SERVER_PORT:-}"
 HTTP_TRUSTED_PROXIES="${HOMEASSISTANT_HTTP_TRUSTED_PROXIES:-}"
+
+# Shared timestamp for created_at / modified_at fields (Home Assistant format)
+TIMESTAMP_NOW=$(date -u +"%Y-%m-%dT%H:%M:%S.000000+00:00")
 
 # Ensure runtime dependencies are met
 if ! command -v jq >/dev/null 2>&1; then
@@ -45,7 +48,7 @@ mkdir -p "$DIR_STORAGE"
 # Baseline: http (Reverse Proxy, Port)
 if [ ! -f "$FILE_HTTP_CONFIG" ] || ! jq . "$FILE_HTTP_CONFIG" >/dev/null 2>&1; then
   echo "[SETUP] 'http' configuration is missing or invalid. Initializing baseline..." >&2
-  echo '{"version": 2, "minor_version": 2, "key": "http", "data": {"stable": null, "pending": null, "yaml_migration_done": true}}' > "$FILE_HTTP_CONFIG"
+  echo '{"version": 3, "minor_version": 2, "key": "http", "data": {"stable": null, "pending": null, "yaml_migration_done": true}}' > "$FILE_HTTP_CONFIG"
 fi
 
 # ------------------------------------------------------------------------------
@@ -53,8 +56,73 @@ fi
 # ------------------------------------------------------------------------------
 
 generate_entry_id() {
-  # Generates a 26-character Crockford Base32 compliant ULID string
-  tr -dc '0-9A-GHJKMNP-TV-Z' < /dev/urandom | fold -w 26 | head -n 1
+  local alphabet='0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  local ts time_part='' random_part i=0
+
+  ts=$(jq -n 'now * 1000 | floor')
+  while [ "$i" -lt 10 ]; do
+    time_part="$(printf '%s' "$alphabet" | cut -c $((ts % 32 + 1)))${time_part}"
+    ts=$((ts / 32))
+    i=$((i + 1))
+  done
+
+  random_part=$(head -c 1024 /dev/urandom | tr -dc '0-9A-HJKMNP-TV-Z')
+  printf '%s%.16s\n' "$time_part" "$random_part"
+}
+
+# Extracts a field of the first config entry of a domain (empty if missing)
+get_config_entry_field() {
+  local domain="$1" field="$2"
+  jq -r --arg domain "$domain" \
+    "first(.data.entries[] | select(.domain == \$domain) | ${field}) // empty" "$FILE_CONFIG_ENTRIES"
+}
+
+# Applies a jq patch to the config entries of a domain and refreshes modified_at
+update_config_entry() {
+  local domain="$1" patch="$2"
+  shift 2
+  jq \
+    --arg domain "$domain" \
+    --arg now "$TIMESTAMP_NOW" \
+    "$@" \
+    ".data.entries |= map(
+      if .domain == \$domain then
+        (${patch}) |
+        .modified_at = \$now
+      else
+        .
+      end
+    )" "$FILE_CONFIG_ENTRIES"
+}
+
+# Appends a new config entry from Home Assistant defaults merged with the given fields
+inject_config_entry() {
+  local fields="$1"
+  shift
+  local entry_id
+  entry_id=$(generate_entry_id)
+
+  jq \
+    --arg id "$entry_id" \
+    --arg now "$TIMESTAMP_NOW" \
+    "$@" \
+    ".data.entries += [{
+      \"created_at\": \$now,
+      \"data\": {},
+      \"disabled_by\": null,
+      \"discovery_keys\": {},
+      \"entry_id\": \$id,
+      \"minor_version\": 1,
+      \"modified_at\": \$now,
+      \"options\": {},
+      \"pref_disable_new_entities\": false,
+      \"pref_disable_polling\": false,
+      \"source\": \"user\",
+      \"subentries\": [],
+      \"title\": \"\",
+      \"unique_id\": null,
+      \"version\": 1
+    } + ${fields}]" "$FILE_CONFIG_ENTRIES"
 }
 
 # --- Module: HTTP Configuration ---
@@ -110,6 +178,7 @@ provision_http_config() {
     jq \
       --argjson port "$HTTP_SERVER_PORT" \
       --argjson proxies "$proxies_json" \
+      --arg now "$TIMESTAMP_NOW" \
       '.data.stable = {
         "use_x_forwarded_for": true,
         "trusted_proxies": $proxies,
@@ -119,9 +188,10 @@ provision_http_config() {
           "https://cast.home-assistant.io"
         ],
         "use_x_frame_options": true,
-        "ssl_profile": "modern",
+        "ssl_profile": "intermediate_v6",
+        "ssl_peer_certificate_remote": false,
         "login_attempts_threshold": -1,
-        "created_at": (now | strftime("%Y-%m-%dT%H:%M:%S.000000+00:00")),
+        "created_at": $now,
         "error": null,
         "error_message": null
       } | .data.pending = null | .data.yaml_migration_done = true' "$FILE_HTTP_CONFIG" > "$staging_file"
@@ -130,6 +200,41 @@ provision_http_config() {
   # Commit transaction to production file atomically
   mv "$staging_file" "$FILE_HTTP_CONFIG"
   echo "[SUCCESS] HTTP configuration provisioned successfully." >&2
+}
+# --- Module: Marketplace (Disabled) ---
+provision_marketplace_disabled() {
+  local staging_file="${TEMP_WORKSPACE}/core.config_entries.tmp"
+  local domain_exists
+  local existing_disabled_by
+
+  # Extract existing state (if any)
+  domain_exists=$(get_config_entry_field "marketplace" ".domain")
+  existing_disabled_by=$(get_config_entry_field "marketplace" ".disabled_by")
+
+  # State Reconciliation
+  if [ "$domain_exists" = "marketplace" ]; then
+    if [ "$existing_disabled_by" = "user" ]; then
+      echo "[SKIP] Marketplace is already disabled. No changes needed." >&2
+      return 0
+    else
+      echo "[ACTION] Enabled Marketplace detected. Disabling existing entry..." >&2
+      # Disable the entry and update its modified_at timestamp
+      update_config_entry "marketplace" '.disabled_by = "user"' > "$staging_file"
+    fi
+  else
+    echo "[ACTION] Injecting disabled Marketplace configuration..." >&2
+
+    # Perform atomic injection for a completely new entry (as created by Home Assistant, but disabled)
+    inject_config_entry '{
+        "disabled_by": "user",
+        "domain": "marketplace",
+        "source": "system"
+      }' > "$staging_file"
+  fi
+
+  # Commit transaction to production file atomically
+  mv "$staging_file" "$FILE_CONFIG_ENTRIES"
+  echo "[SUCCESS] Marketplace disabled successfully." >&2
 }
 
 
@@ -141,6 +246,7 @@ echo "[INFO] Starting Home Assistant storage provisioning sequence..." >&2
 
 # Execute modular provisioners
 provision_http_config
+provision_marketplace_disabled
 
 echo "[SETUP] Applying file ownership (PUID: 0 / PGID: 0) for Home Assistant..." >&2
 chown -R 0:0 "$DIR_STORAGE"
