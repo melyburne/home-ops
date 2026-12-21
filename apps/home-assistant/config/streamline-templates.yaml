@@ -131,7 +131,7 @@ projector_appliance:
 # ==============================================================================
 # Template: cast_appliance
 # Description: Mushroom card for a cast device showing playback state and title,
-#              with an inline volume slider and mute button.
+#              with an inline volume slider and mute button shown while it is on.
 # ==============================================================================
 
 cast_appliance:
@@ -212,3 +212,9 @@ cast_appliance:
               :host {
                 flex: 0 0 40px;
               }
+        styles: >-
+          {% if states('[[volume_entity]]') in ['off', 'standby', 'unavailable', 'unknown'] %}
+          :host {
+            display: none !important;
+          }
+          {% endif %}
