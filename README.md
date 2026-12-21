@@ -13,6 +13,7 @@ The stack is modular, splitting services into logical domains:
 │   ├── ocis/              # ownCloud Infinite Scale & OnlyOffice
 │   ├── roundcube/         # Webmail client
 │   ├── websites/          # Nginx-based static sites
+│   ├── firefly/           # Personal finances manager
 │   └── calibre/           # Calibre web book server
 ├── core/                  # Infrastructure & backend services
 │   ├── routing/           # Traefik Reverse Proxy, Pi-hole and DDNS Updater
@@ -41,15 +42,17 @@ cp .env.example .env
 nano .env
 ```
 
-### 2. Generate Traefik, Pi-hole and Zigbee2MQTT Credentials
+### 2. Configure Traefik and Application Passwords
 
-Generate a seperate password hash for the Traefik, Pi-hole and Zigbee2MQTT dashboard. Replace `admin` with your preferred username.
+Generate a password hash for the Traefik dashboard only. Replace `admin` with your preferred username.
 
 ```bash
 htpasswd -nB admin
 ```
 
-Copy the output and paste it into the `TRAEFIK_DASHBOARD_CREDENTIALS` variable in your `.env` file. Ensure you escape any `$` symbols by doubling them (e.g., `$$`).
+Copy the output into `TRAEFIK_DASHBOARD_CREDENTIALS` in your `.env` file. Ensure you escape any `$` symbols by doubling them (e.g., `$$`).
+
+Set all other `_PASSWORD` variables in `.env` to regular long and random password strings.
 
 ### 3. Secure Configuration Files
 
