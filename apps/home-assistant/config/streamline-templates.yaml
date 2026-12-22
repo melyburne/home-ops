@@ -249,7 +249,8 @@ air_purifier_appliance:
         {{ state_translated('[[purifier_entity]]') ~ ' · ' ~ filters ~ '\n\u2800' }}
       {% endif %}
     multiline_secondary: true
-    icon: mdi:air-purifier
+    icon: >-
+      {{ 'mdi:air-purifier' if is_state('[[purifier_entity]]', 'on') else 'mdi:air-purifier-off' }}
     color: >-
       {% if is_state('[[purifier_entity]]', 'unavailable') %}
         disabled
