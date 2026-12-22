@@ -149,11 +149,7 @@ cast_appliance:
       {% else %}
         {{ entity_name('[[media_entity]]', fallback=true) | default('Cast Device', true) }}
       {% endif %}
-    secondary: >-
-      {% set state_str = state_translated('[[light_entity]]') %}
-      {% if is_state('[[volume_entity]]', 'unavailable') %}
-        {{ state_str }}
-      {% endif %}
+    secondary: "{{ state_translated('[[volume_entity]]') if is_state('[[volume_entity]]', 'unavailable') }}"
     icon: >-
       {{ 'mdi:cast' if states('[[volume_entity]]') not in ['off', 'standby', 'unknown'] else 'mdi:cast-off' }}
     color: >-
