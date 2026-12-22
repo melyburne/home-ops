@@ -218,3 +218,120 @@ cast_appliance:
             display: none !important;
           }
           {% endif %}
+
+
+# ==============================================================================
+# Template: air_purifier_appliance
+# Description: Mushroom card for a Philips air purifier showing air quality and
+#              filter life, a filter or error badge, a display light button and
+#              a preset dropdown. Entities are derived from purifier_entity.
+# ==============================================================================
+
+air_purifier_appliance:
+  default:
+    - name: none
+    - purifier_entity: none
+  card:
+    type: custom:mushroom-template-card
+    entity: "[[purifier_entity]]"
+    primary: >-
+      {% set name = '[[name]]' %}
+      {% if name and name | lower != 'none' %}
+        {{ name }}
+      {% else %}
+        {{ entity_name('[[purifier_entity]]', fallback=true) | default('Air Purifier', true) }}
+      {% endif %}
+    secondary: >-
+      {% set s = '[[purifier_entity]]' | replace('fan.', 'sensor.') %}
+      {% set h = states(s ~ '_hepa_filter_life') %}
+      {% set c = (states(s ~ '_carbon_filter_life') | float(0) * 2) | round(0) | int %}
+      {% set p = states(s ~ '_pre_filter_life') %}
+      {% set filters = 'HEP ' ~ h ~ '% · CBN ' ~ c ~ '% · PRE ' ~ p ~ '%' %}
+      {% if is_state('[[purifier_entity]]', 'on') %}
+        {{ states(s ~ '_pm2_5') ~ ' µg/m³ · IAI ' ~ states(s ~ '_indoor_allergen_index') ~ ' · ' ~ states(s ~ '_air_quality') ~ '\n' ~ filters }}
+      {% else %}
+        {{ state_translated('[[purifier_entity]]') ~ ' · ' ~ filters ~ '\n\u2800' }}
+      {% endif %}
+    multiline_secondary: true
+    icon: mdi:air-purifier
+    color: >-
+      {% if is_state('[[purifier_entity]]', 'unavailable') %}
+        disabled
+      {% elif is_state('[[purifier_entity]]', 'on') %}
+        blue
+      {% endif %}
+    badge_icon: >-
+      {% set s = '[[purifier_entity]]' | replace('fan.', 'sensor.') %}
+      {% set err = states(s ~ '_error_code') %}
+      {% set h = states(s ~ '_hepa_filter_life') | int(100) %}
+      {% set c = (states(s ~ '_carbon_filter_life') | float(50) * 2) | int %}
+      {% set p = states(s ~ '_pre_filter_life') | int(100) %}
+      {% if is_state('[[purifier_entity]]', 'unavailable') %}
+        mdi:exclamation-thick
+      {% elif err not in ['0', 'none', 'unknown', 'unavailable', ''] %}
+        mdi:alert-circle
+      {% elif h <= 10 or c <= 10 or p <= 10 %}
+        mdi:air-filter
+      {% endif %}
+    badge_color: >-
+      {% set s = '[[purifier_entity]]' | replace('fan.', 'sensor.') %}
+      {% set err = states(s ~ '_error_code') %}
+      {% set h = states(s ~ '_hepa_filter_life') | int(100) %}
+      {% set c = (states(s ~ '_carbon_filter_life') | float(50) * 2) | int %}
+      {% set p = states(s ~ '_pre_filter_life') | int(100) %}
+      {% if is_state('[[purifier_entity]]', 'unavailable') %}
+        orange
+      {% elif err not in ['0', 'none', 'unknown', 'unavailable', ''] %}
+        red
+      {% elif h <= 5 or c <= 5 or p <= 5 %}
+        red
+      {% elif h <= 10 or c <= 10 or p <= 10 %}
+        amber
+      {% endif %}
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+    features_position: bottom
+    features:
+      - type: custom:service-call
+        entries:
+          - type: button
+            entity_id: "{{ '[[purifier_entity]]' | replace('fan.', 'light.') ~ '_light' }}"
+            icon: mdi:lightbulb
+            tap_action:
+              action: perform-action
+              perform_action: light.toggle
+              target:
+                entity_id: "{{ '[[purifier_entity]]' | replace('fan.', 'light.') ~ '_light' }}"
+            styles: |-
+              {% set fan_on = is_state('[[purifier_entity]]', 'on') %}
+              {% set active = fan_on and is_state('[[purifier_entity]]' | replace('fan.', 'light.') ~ '_light', 'on') %}
+              :host {
+                --color: {{ 'var(--state-light-active-color)' if active else 'var(--state-unavailable-color)' }};
+                pointer-events: {{ 'auto' if fan_on else 'none' }};
+                opacity: {{ '1' if fan_on else '0.5' }};
+              }
+              ha-state-icon, ha-icon {
+                color: {{ 'var(--state-light-active-color)' if active else 'var(--state-unavailable-color)' }} !important;
+              }
+      - type: custom:service-call
+        entries:
+          - type: dropdown
+            entity_id: "[[purifier_entity]]"
+            value_attribute: preset_mode
+            icon: mdi:fan
+            option_type: attribute
+            option_entity: "[[purifier_entity]]"
+            option_attribute: preset_modes
+            option_template:
+              option: "{{ option }}"
+              label: "{{ {'normal': 'Normal', 'allergy': 'Allergy', 'bacteria_virus': 'Bacteria / Virus', 'sleep': 'Sleep', 'speed_1': 'Speed 1', 'speed_2': 'Speed 2', 'speed_3': 'Speed 3', 'turbo': 'Turbo'}[option] or option }}"
+              icon: "{{ {'normal': 'mdi:brightness-auto', 'allergy': 'mdi:flower-pollen', 'bacteria_virus': 'mdi:shield-bug', 'sleep': 'mdi:weather-night', 'speed_1': 'mdi:fan-speed-1', 'speed_2': 'mdi:fan-speed-2', 'speed_3': 'mdi:fan-speed-3', 'turbo': 'mdi:fan-alert'}[option] or 'mdi:fan' }}"
+              tap_action:
+                action: perform-action
+                perform_action: fan.set_preset_mode
+                target:
+                  entity_id: "[[purifier_entity]]"
+                data:
+                  preset_mode: "{{ option }}"
