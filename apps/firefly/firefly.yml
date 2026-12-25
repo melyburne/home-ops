@@ -157,7 +157,7 @@ services:
     extends:
       file: ../../shared/templates.yml
       service: base-secure
-    image: alpine:${ALPINE_DOCKER_TAG:-3.24}
+    image: alpine:${ALPINE_DOCKER_TAG:-3.25}
     platform: linux/amd64
     container_name: firefly-cron
 
