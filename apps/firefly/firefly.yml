@@ -79,8 +79,9 @@ services:
       - traefik-public
       - firefly-internal
 
-    # Configuration: Core application and database connection settings (Alphabetized)
+    # Configuration: Core application and database connection settings
     environment:
+      # App Config
       APP_ENV: "production"
       APP_KEY: "${FIREFLY_APP_KEY:?}"
       APP_LOG_LEVEL: "${FIREFLY_APP_LOG_LEVEL:-notice}"
@@ -96,7 +97,7 @@ services:
       STATIC_CRON_TOKEN: "${FIREFLY_STATIC_CRON_TOKEN:?}"
       TRUSTED_PROXIES: "**"
 
-    # Routing: Traefik dynamic configuration (Alphabetized)
+    # Routing: Traefik dynamic configuration
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.firefly.entrypoints=websecure"
@@ -132,8 +133,19 @@ services:
     environment:
       APP_ENV: "production"
       APP_LOG_LEVEL: "${FIREFLY_APP_LOG_LEVEL:-notice}"
+      AUTO_IMPORT_SECRET: "${FIREFLY_AUTO_IMPORT_SECRET:?}"
+      CAN_POST_AUTOIMPORT: "true"
       COOKIE_SECURE: "true"
+      # Bank provider: fill in only the one you use (Enable Banking or GoCardless/Nordigen)
+      ENABLE_BANKING_APP_ID: "${ENABLE_BANKING_APP_ID:-}"
+      ENABLE_BANKING_PRIVATE_KEY: "${ENABLE_BANKING_PRIVATE_KEY:-}"
+      # Optional at startup because the token is created in the Firefly III UI,
+      # but unattended imports fail without it
+      FIREFLY_III_ACCESS_TOKEN: "${FIREFLY_III_ACCESS_TOKEN:-}"
       FIREFLY_III_URL: "http://firefly:8080"
+      IMPORT_DIR_ALLOWLIST: "/import"
+      NORDIGEN_ID: "${NORDIGEN_ID:-}"
+      NORDIGEN_KEY: "${NORDIGEN_KEY:-}"
       TRUSTED_PROXIES: "**"
       VANITY_URL: "https://${FIREFLY_SUBDOMAIN:-firefly}.${DOMAIN_PRIMARY:-localhost}"
 
@@ -171,17 +183,24 @@ services:
     depends_on:
       firefly:
         condition: service_started
+      firefly-import:
+        condition: service_started
 
     # Connectivity: Internal network to reach Firefly core
     networks:
       - firefly-internal
 
-    # Execution: Register cron job and run daemon
+    # Execution: Register cron jobs and run daemon (job output goes to the container log)
     command:
       - /bin/sh
       - -c
       - |
-        echo "${FIREFLY_STATIC_CRON_SCHEDULE:-0 3 * * *} wget -qO- http://firefly:8080/api/v1/cron/${FIREFLY_STATIC_CRON_TOKEN} > /dev/null 2>&1" | crontab -
+        crontab - <<'EOF'
+        # Firefly III core: recurring transactions, auto-budgets, bills
+        ${FIREFLY_STATIC_CRON_SCHEDULE:-0 3 * * *} wget -qO- "http://firefly:8080/api/v1/cron/${FIREFLY_STATIC_CRON_TOKEN:?}" > /proc/1/fd/1 2>&1
+        # Data importer: fetch new bank transactions (endpoint requires POST)
+        ${FIREFLY_IMPORT_CRON_SCHEDULE:-0 4 * * *} wget -qO- --post-data="" "http://firefly-import:8080/autoimport?directory=/import&secret=${FIREFLY_AUTO_IMPORT_SECRET:?}" > /proc/1/fd/1 2>&1
+        EOF
         exec crond -f -L /dev/stdout
 
     # State: Mount in-memory temp areas
