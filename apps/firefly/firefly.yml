@@ -154,6 +154,7 @@ services:
       - "traefik.enable=true"
       - "traefik.http.middlewares.firefly-import-auth.basicauth.removeheader=true"
       - "traefik.http.middlewares.firefly-import-auth.basicauth.users=${FIREFLY_IMPORT_BASIC_AUTH:?}"
+      - "traefik.http.routers.firefly-import.middlewares=firefly-import-auth"
       - "traefik.http.routers.firefly-import.entrypoints=websecure"
       - "traefik.http.routers.firefly-import.rule=Host(`${FIREFLY_IMPORT_SUBDOMAIN:-firefly-import}.${DOMAIN_PRIMARY:-localhost}`)"
       - "traefik.http.services.firefly-import.loadbalancer.server.port=8080"
